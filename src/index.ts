@@ -10,9 +10,31 @@ import {
 import { PKG_VERSION } from "./version.js";
 import { type Config, loadConfig, saveConfig } from "./config.js";
 
-function buildCommandList() {
+function isAllowed(config: Config, groupId?: string, userId?: string): boolean {
+  const ids = [groupId, userId].filter(Boolean).map(String);
+
+  // 白名单非空时：只允许白名单中的用户/群
+  if (config.whitelist.length > 0) {
+    return ids.some((id) => config.whitelist.includes(id));
+  }
+
+  // 黑名单非空时：禁止黑名单中的用户/群
+  if (config.blacklist.length > 0) {
+    return !ids.some((id) => config.blacklist.includes(id));
+  }
+
+  return true;
+}
+
+function buildCommandList(pluginWhitelist?: string[]) {
   const allPlugins = pluginManager.listPluginsMeta();
-  const enabledPlugins = allPlugins.filter((p) => p.enabled && p.commands.length > 0);
+  let enabledPlugins = allPlugins.filter((p) => p.enabled && p.commands.length > 0);
+
+  // 插件白名单过滤
+  if (pluginWhitelist && pluginWhitelist.length > 0) {
+    const set = new Set(pluginWhitelist.map((s) => s.toLowerCase()));
+    enabledPlugins = enabledPlugins.filter((p) => set.has(p.name.toLowerCase()));
+  }
 
   const categories: Array<{
     name: string;
@@ -176,7 +198,12 @@ export default class HelpPlugin {
       description: "列出所有已注册的指令",
       category: "系统",
       handler: async (c) => {
-        const { categories, totalCount } = buildCommandList();
+        // 黑白名单检查
+        if (!isAllowed(this.config, c.event.payload.groupId, c.event.payload.userId)) {
+          return; // 静默忽略，不回复
+        }
+
+        const { categories, totalCount } = buildCommandList(this.config.pluginWhitelist);
 
         if (totalCount === 0) {
           await c.reply("暂无已注册的指令。");
@@ -255,12 +282,21 @@ export default class HelpPlugin {
       if (typeof body.puppeteerUrl === "string" && body.puppeteerUrl.trim()) {
         this.config.puppeteerUrl = body.puppeteerUrl.trim().replace(/\/+$/, "");
       }
+      if (Array.isArray(body.blacklist)) {
+        this.config.blacklist = body.blacklist;
+      }
+      if (Array.isArray(body.whitelist)) {
+        this.config.whitelist = body.whitelist;
+      }
+      if (Array.isArray(body.pluginWhitelist)) {
+        this.config.pluginWhitelist = body.pluginWhitelist;
+      }
       saveConfig(this.config, this.runtimeConfigPath || undefined);
       reply.send({ ok: true, config: this.config });
     });
 
     ctx.route("POST", "/render", async (_req, reply) => {
-      const { categories, totalCount } = buildCommandList();
+      const { categories, totalCount } = buildCommandList(this.config.pluginWhitelist);
       const html = renderTemplate(this.config.helpTemplate, {
         categories,
         totalCommands: totalCount,
@@ -287,7 +323,7 @@ export default class HelpPlugin {
     });
 
     ctx.route("POST", "/preview-html", (_req, reply) => {
-      const { categories, totalCount } = buildCommandList();
+      const { categories, totalCount } = buildCommandList(this.config.pluginWhitelist);
       const html = renderTemplate(this.config.helpTemplate, {
         categories,
         totalCommands: totalCount,

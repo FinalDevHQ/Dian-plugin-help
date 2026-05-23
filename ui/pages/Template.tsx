@@ -12,6 +12,9 @@ export default function TemplatePage({ config, onConfigChange }: {
   const [template, setTemplate] = useState("")
   const [imageMode, setImageMode] = useState(false)
   const [puppeteerUrl, setPuppeteerUrl] = useState("http://127.0.0.1:3000")
+  const [blacklist, setBlacklist] = useState<string[]>([])
+  const [whitelist, setWhitelist] = useState<string[]>([])
+  const [pluginWhitelist, setPluginWhitelist] = useState<string[]>([])
   const [previewHtml, setPreviewHtml] = useState("")
   const [rendering, setRendering] = useState(false)
   const [renderResult, setRenderResult] = useState<string | null>(null)
@@ -22,11 +25,17 @@ export default function TemplatePage({ config, onConfigChange }: {
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const editorRef = useRef<HTMLTextAreaElement>(null)
 
+  // 只在首次加载时同步 config，避免轮询覆盖用户编辑中的内容
+  const inited = useRef(false)
   useEffect(() => {
-    if (config) {
+    if (config && !inited.current) {
+      inited.current = true
       setTemplate(config.helpTemplate ?? "")
       setImageMode(config.imageMode ?? false)
       setPuppeteerUrl(config.puppeteerUrl ?? "http://127.0.0.1:3000")
+      setBlacklist(config.blacklist ?? [])
+      setWhitelist(config.whitelist ?? [])
+      setPluginWhitelist(config.pluginWhitelist ?? [])
     }
   }, [config])
 
@@ -57,7 +66,7 @@ export default function TemplatePage({ config, onConfigChange }: {
       const resp = await fetch(`${API}/config`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ helpTemplate: template, imageMode, puppeteerUrl }),
+                body: JSON.stringify({ helpTemplate: template, imageMode, puppeteerUrl, blacklist, whitelist, pluginWhitelist }),
       })
       const result = await resp.json() as { ok: boolean; config: Config }
       if (result.ok) {
@@ -173,6 +182,34 @@ export default function TemplatePage({ config, onConfigChange }: {
         </div>
       </Card>
 
+      {/* 访问控制 */}
+      <Card>
+        <div className="px-6 py-4 border-b border-[rgba(59,71,160,0.06)]">
+          <h3 className="text-[13px] font-bold text-[#1a1d2e]">访问控制</h3>
+          <p className="text-[11px] text-[#9ca0b5] mt-0.5">配置哪些群/用户可以触发 help 指令</p>
+        </div>
+        <div className="p-6 flex flex-col gap-5">
+          <div className="flex flex-col gap-1">
+            <p className="text-[11px] text-[#7c8198] mb-1">
+              <span className="font-semibold text-[#dc4a5c]">黑名单</span>：这些群/用户不响应 help 指令（留空则不限制）
+            </p>
+            <TagInput tags={blacklist} onChange={setBlacklist} placeholder="输入群号或用户 ID，回车添加" />
+          </div>
+          <div className="flex flex-col gap-1">
+            <p className="text-[11px] text-[#7c8198] mb-1">
+              <span className="font-semibold text-[#059669]">白名单</span>：非空时只在这些群/用户中响应（优先级高于黑名单）
+            </p>
+            <TagInput tags={whitelist} onChange={setWhitelist} placeholder="输入群号或用户 ID，回车添加" />
+          </div>
+          <div className="flex flex-col gap-1">
+            <p className="text-[11px] text-[#7c8198] mb-1">
+              <span className="font-semibold text-[#3b47a0]">插件白名单</span>：非空时只显示这些插件的指令（留空显示全部）
+            </p>
+            <TagInput tags={pluginWhitelist} onChange={setPluginWhitelist} placeholder="输入插件名称，回车添加" />
+          </div>
+        </div>
+      </Card>
+
       {/* 主区域 */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* 左侧：编辑器 */}
@@ -187,7 +224,7 @@ export default function TemplatePage({ config, onConfigChange }: {
                 await fetch(`${API}/config`, {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ helpTemplate: template, imageMode, puppeteerUrl }),
+        body: JSON.stringify({ helpTemplate: template, imageMode, puppeteerUrl, blacklist, whitelist, pluginWhitelist }),
                 })
                 updatePreview()
               }}
@@ -301,6 +338,52 @@ function VarCard({ name, desc, example }: { name: string; desc: string; example:
       {example && (
         <p className="text-[10px] text-[#b0b4c8] mt-0.5 font-mono">例: {example}</p>
       )}
+    </div>
+  )
+}
+
+function TagInput({ tags, onChange, placeholder }: {
+  tags: string[]
+  onChange: (tags: string[]) => void
+  placeholder?: string
+}) {
+  const [input, setInput] = useState("")
+
+  const addTag = () => {
+    const val = input.trim()
+    if (val && !tags.includes(val)) {
+      onChange([...tags, val])
+    }
+    setInput("")
+  }
+
+  const removeTag = (tag: string) => {
+    onChange(tags.filter((t) => t !== tag))
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap gap-1.5 min-h-[32px]">
+        {tags.length === 0 && (
+          <span className="text-[11px] text-[#b0b4c8] py-1">暂无配置</span>
+        )}
+        {tags.map((tag) => (
+          <span key={tag} className="inline-flex items-center gap-1 rounded-lg bg-[rgba(59,71,160,0.06)] px-2.5 py-1 text-[11px] font-medium text-[#3b47a0]">
+            {tag}
+            <button onClick={() => removeTag(tag)} className="ml-0.5 rounded p-0.5 hover:bg-[rgba(59,71,160,0.1)] transition-colors">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-3 h-3"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </span>
+        ))}
+      </div>
+      <input
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addTag() } }}
+        onBlur={addTag}
+        placeholder={placeholder}
+        className="h-9 rounded-lg border border-[rgba(59,71,160,0.08)] bg-white/60 px-3 text-[12px] text-[#1a1d2e] outline-none transition-all placeholder:text-[#b0b4c8] focus:border-[#5b6abf] focus:ring-2 focus:ring-[rgba(59,71,160,0.08)]"
+      />
     </div>
   )
 }

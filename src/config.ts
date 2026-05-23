@@ -10,6 +10,12 @@ export interface Config {
   imageMode: boolean;
   helpTemplate: string;
   puppeteerUrl: string;
+  /** 黑名单：这些群/用户不响应 help 指令 */
+  blacklist: string[];
+  /** 白名单：非空时只在这些群/用户中响应（优先级高于黑名单） */
+  whitelist: string[];
+  /** 插件白名单：非空时只显示这些插件的指令（留空显示全部） */
+  pluginWhitelist: string[];
 }
 
 export const DEFAULT_TEMPLATE = `<!DOCTYPE html>
@@ -268,6 +274,9 @@ export const DEFAULTS: Config = {
   imageMode: false,
   helpTemplate: DEFAULT_TEMPLATE,
   puppeteerUrl: "http://127.0.0.1:3000",
+  blacklist: [],
+  whitelist: [],
+  pluginWhitelist: [],
 };
 
 export function loadConfig(configPath?: string): Config {
