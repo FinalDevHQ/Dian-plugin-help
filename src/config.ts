@@ -1,9 +1,9 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const DEFAULT_CONFIG_PATH = resolve(__dirname, "config.json");
+const FALLBACK_CONFIG_PATH = resolve(__dirname, "config.json");
 
 export interface Config {
   command: string;
@@ -12,7 +12,7 @@ export interface Config {
 export const DEFAULTS: Config = { command: "help" };
 
 export function loadConfig(configPath?: string): Config {
-  const p = configPath ?? DEFAULT_CONFIG_PATH;
+  const p = configPath || FALLBACK_CONFIG_PATH;
   try {
     if (existsSync(p)) {
       return { ...DEFAULTS, ...JSON.parse(readFileSync(p, "utf8")) as Config };
@@ -22,6 +22,10 @@ export function loadConfig(configPath?: string): Config {
 }
 
 export function saveConfig(cfg: Config, configPath?: string): void {
-  const p = configPath ?? DEFAULT_CONFIG_PATH;
-  writeFileSync(p, JSON.stringify(cfg, null, 2));
+  const p = configPath || FALLBACK_CONFIG_PATH;
+  try {
+    const dir = dirname(p);
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+    writeFileSync(p, JSON.stringify(cfg, null, 2), "utf-8");
+  } catch { /* ignore */ }
 }

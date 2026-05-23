@@ -1,72 +1,5 @@
-import { useState, useEffect, useCallback, useMemo, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react"
-
-// ────────────────────────────────────────────────────────────────────────────
-// 内联组件
-// ────────────────────────────────────────────────────────────────────────────
-
-function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return (
-    <div className={`rounded-2xl border bg-card text-card-foreground shadow-sm ${className}`}>
-      {children}
-    </div>
-  )
-}
-
-function CardHeader({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <div className={`flex flex-col gap-1 px-5 pt-4 pb-2 ${className}`}>{children}</div>
-}
-
-function CardContent({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <div className={`px-5 pb-5 ${className}`}>{children}</div>
-}
-
-function Label({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return (
-    <label className={`text-[11px] font-medium uppercase tracking-wider text-muted-foreground ${className}`}>
-      {children}
-    </label>
-  )
-}
-
-function Input({ className = "", ...props }: InputHTMLAttributes<HTMLInputElement>) {
-  return (
-    <input
-      {...props}
-      className={`flex h-9 w-full min-w-0 rounded-md border bg-input/30 px-3 py-1 text-sm shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
-    />
-  )
-}
-
-type ButtonVariant = "default" | "secondary" | "ghost"
-function Button({
-  variant = "default",
-  className = "",
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant }) {
-  const variants: Record<ButtonVariant, string> = {
-    default:   "bg-primary text-primary-foreground hover:bg-primary/90",
-    secondary: "bg-accent text-accent-foreground hover:bg-accent/80",
-    ghost:     "hover:bg-accent hover:text-accent-foreground",
-  }
-  return (
-    <button
-      {...props}
-      className={`inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-4 text-sm font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 ${variants[variant]} ${className}`}
-    />
-  )
-}
-
-function Badge({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return (
-    <span className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${className}`}>
-      {children}
-    </span>
-  )
-}
-
-function Skeleton({ className = "" }: { className?: string }) {
-  return <div className={`animate-pulse rounded-md bg-muted ${className}`} />
-}
+import { useState, useEffect, useCallback, useMemo, useRef } from "react"
+import { Card, CardHeader, CardContent, Label, Input, Button, Badge, Skeleton } from "./components"
 
 // ────────────────────────────────────────────────────────────────────────────
 // 类型
@@ -86,6 +19,71 @@ const PLUGIN_NAME = "dian-help"
 const API = `/plugins/${PLUGIN_NAME}/api`
 
 // ────────────────────────────────────────────────────────────────────────────
+// hooks
+// ────────────────────────────────────────────────────────────────────────────
+
+function useDebounce<T>(value: T, delay: number): T {
+  const [debounced, setDebounced] = useState(value)
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(value), delay)
+    return () => clearTimeout(t)
+  }, [value, delay])
+  return debounced
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// 工具函数
+// ────────────────────────────────────────────────────────────────────────────
+
+function highlight(text: string, query: string): React.ReactNode {
+  if (!query.trim()) return text
+  const regex = new RegExp(`(${query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi")
+  const parts = text.split(regex)
+  return parts.map((part, i) =>
+    regex.test(part) ? (
+      <mark key={i} className="rounded bg-yellow-200/60 px-0.5 text-yellow-900">{part}</mark>
+    ) : (
+      part
+    )
+  )
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// Toast 组件
+// ────────────────────────────────────────────────────────────────────────────
+
+function Toast({
+  msg, ok, onClose,
+}: { msg: string; ok: boolean; onClose: () => void }) {
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    requestAnimationFrame(() => setVisible(true))
+    const t = setTimeout(() => setVisible(false), 2500)
+    return () => clearTimeout(t)
+  }, [])
+
+  return (
+    <div
+      className={`fixed bottom-4 right-4 z-50 flex items-center gap-2 rounded-md border px-3 py-2 text-xs shadow-lg transition-all duration-300 ${
+        visible ? "translate-y-0 opacity-100" : "translate-y-2 opacity-0"
+      } ${
+        ok
+          ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-600"
+          : "border-destructive/40 bg-destructive/15 text-destructive"
+      }`}
+    >
+      <span>{ok ? "✓" : "✗"} {msg}</span>
+      <button
+        onClick={() => { setVisible(false); setTimeout(onClose, 300) }}
+        className="ml-1 rounded p-0.5 hover:bg-black/10"
+      >
+        ×
+      </button>
+    </div>
+  )
+}
+
+// ────────────────────────────────────────────────────────────────────────────
 // 主组件
 // ────────────────────────────────────────────────────────────────────────────
 
@@ -98,10 +96,12 @@ export default function App() {
   const [toast, setToast]         = useState<{ msg: string; ok: boolean } | null>(null)
   const [search, setSearch]       = useState("")
   const [loading, setLoading]     = useState(true)
+  const searchRef = useRef<HTMLInputElement>(null)
+
+  const debouncedSearch = useDebounce(search, 200)
 
   const showToast = (msg: string, ok = true) => {
     setToast({ msg, ok })
-    setTimeout(() => setToast(null), 2500)
   }
 
   const load = useCallback(async () => {
@@ -145,10 +145,10 @@ export default function App() {
     }
   }
 
-  // 搜索筛选
+  // 搜索筛选（使用防抖后的值）
   const filteredPlugins = useMemo(() => {
-    if (!search.trim()) return plugins
-    const q = search.toLowerCase()
+    if (!debouncedSearch.trim()) return plugins
+    const q = debouncedSearch.toLowerCase()
     return plugins
       .map((p) => ({
         ...p,
@@ -160,7 +160,7 @@ export default function App() {
         ),
       }))
       .filter((p) => p.commands.length > 0)
-  }, [plugins, search])
+  }, [plugins, debouncedSearch])
 
   // 按 category 分组
   const groupedPlugins = useMemo(() => {
@@ -234,6 +234,7 @@ export default function App() {
       <Card>
         <CardContent className="pt-5">
           <Input
+            ref={searchRef}
             placeholder="搜索指令名称、描述…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -261,10 +262,24 @@ export default function App() {
                 </div>
               ))}
             </div>
+          ) : error ? (
+            <div className="flex flex-col items-center gap-3 py-12">
+              <div className="text-4xl">🔌</div>
+              <p className="text-sm text-muted-foreground">{error}</p>
+              <Button variant="secondary" onClick={load}>重试</Button>
+            </div>
           ) : sortedCategories.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">
-              {search ? "没有匹配的指令" : "暂无已注册的指令"}
-            </p>
+            <div className="flex flex-col items-center gap-3 py-12">
+              <div className="text-4xl">📭</div>
+              <p className="text-sm text-muted-foreground">
+                {debouncedSearch ? "没有匹配的指令" : "暂无已注册的指令"}
+              </p>
+              {debouncedSearch && (
+                <Button variant="ghost" className="text-xs" onClick={() => { setSearch(""); searchRef.current?.focus() }}>
+                  清除搜索
+                </Button>
+              )}
+            </div>
           ) : (
             <div className="flex flex-col gap-5">
               {sortedCategories.map((cat) => (
@@ -289,9 +304,13 @@ export default function App() {
                               key={i}
                               className="flex items-start gap-3 rounded-md border bg-muted/30 px-3 py-2"
                             >
-                              <code className="shrink-0 font-mono text-xs text-sky-600">{c.pattern}</code>
+                              <code className="shrink-0 font-mono text-xs text-sky-600">
+                                {highlight(c.pattern, debouncedSearch)}
+                              </code>
                               {c.description && (
-                                <span className="text-xs text-muted-foreground">{c.description}</span>
+                                <span className="text-xs text-muted-foreground">
+                                  {highlight(c.description, debouncedSearch)}
+                                </span>
                               )}
                             </div>
                           ))}
@@ -306,17 +325,27 @@ export default function App() {
         </CardContent>
       </Card>
 
+      {/* ── Footer ── */}
+      <div className="flex items-center justify-center gap-2 py-2 text-[11px] text-muted-foreground">
+        <span>dian-help v1.0.1</span>
+        <span>·</span>
+        <a
+          href="https://github.com/FinalDevHQ/Dian-plugin-help"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline underline-offset-2 hover:text-foreground"
+        >
+          源码
+        </a>
+      </div>
+
       {/* ── Toast ── */}
       {toast && (
-        <div
-          className={`fixed bottom-4 right-4 rounded-md border px-3 py-2 text-xs shadow-lg ${
-            toast.ok
-              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-600"
-              : "border-destructive/40 bg-destructive/15 text-destructive"
-          }`}
-        >
-          {toast.ok ? "✓" : "✗"} {toast.msg}
-        </div>
+        <Toast
+          msg={toast.msg}
+          ok={toast.ok}
+          onClose={() => setToast(null)}
+        />
       )}
     </div>
   )
