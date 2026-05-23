@@ -1,12 +1,12 @@
-import { useState, useEffect, useCallback, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react"
+import { useState, useEffect, useCallback, useMemo, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react"
 
 // ────────────────────────────────────────────────────────────────────────────
-// 内联 shadcn 风格小组件
+// 内联组件
 // ────────────────────────────────────────────────────────────────────────────
 
 function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
-    <div className={`rounded-xl border bg-card text-card-foreground shadow-sm ${className}`}>
+    <div className={`rounded-2xl border bg-card text-card-foreground shadow-sm ${className}`}>
       {children}
     </div>
   )
@@ -64,13 +64,17 @@ function Badge({ children, className = "" }: { children: ReactNode; className?: 
   )
 }
 
+function Skeleton({ className = "" }: { className?: string }) {
+  return <div className={`animate-pulse rounded-md bg-muted ${className}`} />
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // 类型
 // ────────────────────────────────────────────────────────────────────────────
 
 interface Config { command: string }
 
-interface CommandMeta { name: string; pattern: string; description?: string }
+interface CommandMeta { name: string; pattern: string; description?: string; category?: string }
 interface PluginMeta {
   name: string
   description?: string
@@ -86,12 +90,14 @@ const API = `/plugins/${PLUGIN_NAME}/api`
 // ────────────────────────────────────────────────────────────────────────────
 
 export default function App() {
-  const [config, setConfig]   = useState<Config | null>(null)
-  const [plugins, setPlugins] = useState<PluginMeta[]>([])
-  const [error, setError]     = useState<string | null>(null)
-  const [cmd, setCmd]         = useState("")
-  const [saving, setSaving]   = useState(false)
-  const [toast, setToast]     = useState<{ msg: string; ok: boolean } | null>(null)
+  const [config, setConfig]       = useState<Config | null>(null)
+  const [plugins, setPlugins]     = useState<PluginMeta[]>([])
+  const [error, setError]         = useState<string | null>(null)
+  const [cmd, setCmd]             = useState("")
+  const [saving, setSaving]       = useState(false)
+  const [toast, setToast]         = useState<{ msg: string; ok: boolean } | null>(null)
+  const [search, setSearch]       = useState("")
+  const [loading, setLoading]     = useState(true)
 
   const showToast = (msg: string, ok = true) => {
     setToast({ msg, ok })
@@ -110,6 +116,8 @@ export default function App() {
       setCmd((prev) => prev || cfgRes.config.command)
     } catch {
       setError("无法连接到插件 API")
+    } finally {
+      setLoading(false)
     }
   }, [])
 
@@ -137,8 +145,46 @@ export default function App() {
     }
   }
 
-  // 所有命令总数
+  // 搜索筛选
+  const filteredPlugins = useMemo(() => {
+    if (!search.trim()) return plugins
+    const q = search.toLowerCase()
+    return plugins
+      .map((p) => ({
+        ...p,
+        commands: p.commands.filter(
+          (c) =>
+            c.pattern.toLowerCase().includes(q) ||
+            c.description?.toLowerCase().includes(q) ||
+            p.name.toLowerCase().includes(q)
+        ),
+      }))
+      .filter((p) => p.commands.length > 0)
+  }, [plugins, search])
+
+  // 按 category 分组
+  const groupedPlugins = useMemo(() => {
+    const groups: Record<string, { plugin: PluginMeta; commands: CommandMeta[] }[]> = {}
+    for (const p of filteredPlugins) {
+      for (const cmd of p.commands) {
+        const cat = cmd.category ?? "其他"
+        if (!groups[cat]) groups[cat] = []
+        const existing = groups[cat].find((g) => g.plugin.name === p.name)
+        if (existing) {
+          existing.commands.push(cmd)
+        } else {
+          groups[cat].push({ plugin: p, commands: [cmd] })
+        }
+      }
+    }
+    return groups
+  }, [filteredPlugins])
+
   const totalCommands = plugins.reduce((n, p) => n + p.commands.length, 0)
+  const categoryOrder = ["系统", "趣味", "管理", "工具", "其他"]
+  const sortedCategories = Object.keys(groupedPlugins).sort(
+    (a, b) => categoryOrder.indexOf(a) - categoryOrder.indexOf(b)
+  )
 
   return (
     <div className="min-h-screen p-5 flex flex-col gap-4">
@@ -150,7 +196,7 @@ export default function App() {
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h1 className="text-base font-semibold leading-none">Dian Help</h1>
-            <Badge className="border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
+            <Badge className="border-emerald-500/30 bg-emerald-500/10 text-emerald-600">
               {config ? "运行中" : "加载中"}
             </Badge>
           </div>
@@ -184,36 +230,72 @@ export default function App() {
         </CardContent>
       </Card>
 
+      {/* ── 搜索 ── */}
+      <Card>
+        <CardContent className="pt-5">
+          <Input
+            placeholder="搜索指令名称、描述…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </CardContent>
+      </Card>
+
       {/* ── 指令预览 ── */}
       <Card className="flex-1">
         <CardHeader>
-          <Label>当前所有指令（发送 {config?.command ?? "help"} 后返回以下内容）</Label>
+          <div className="flex items-center justify-between">
+            <Label>当前所有指令（发送 {config?.command ?? "help"} 后返回以下内容）</Label>
+            <Button variant="ghost" className="h-7 text-xs" onClick={load}>刷新</Button>
+          </div>
           <p className="text-xs text-muted-foreground">来自所有已启用插件，每 8 秒自动刷新</p>
         </CardHeader>
         <CardContent>
-          {plugins.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">暂无已注册的指令</p>
-          ) : (
+          {loading ? (
             <div className="flex flex-col gap-4">
-              {plugins.map((p) => (
-                <div key={p.name}>
-                  <div className="mb-2 flex items-center gap-1.5">
-                    <span className="text-base">{p.icon ?? "🔌"}</span>
-                    <span className="text-sm font-medium text-foreground">{p.name}</span>
-                    {p.description && (
-                      <span className="text-xs text-muted-foreground truncate">— {p.description}</span>
-                    )}
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="flex flex-col gap-2">
+                  <Skeleton className="h-4 w-32" />
+                  <Skeleton className="h-10 w-full" />
+                  <Skeleton className="h-10 w-full" />
+                </div>
+              ))}
+            </div>
+          ) : sortedCategories.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              {search ? "没有匹配的指令" : "暂无已注册的指令"}
+            </p>
+          ) : (
+            <div className="flex flex-col gap-5">
+              {sortedCategories.map((cat) => (
+                <div key={cat}>
+                  <div className="mb-2 flex items-center gap-2">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{cat}</span>
+                    <div className="h-px flex-1 bg-border" />
                   </div>
-                  <div className="flex flex-col gap-1.5 pl-1">
-                    {p.commands.map((c, i) => (
-                      <div
-                        key={i}
-                        className="flex items-start gap-3 rounded-md border bg-muted/30 px-3 py-2"
-                      >
-                        <code className="shrink-0 font-mono text-xs text-sky-400">{c.pattern}</code>
-                        {c.description && (
-                          <span className="text-xs text-muted-foreground">{c.description}</span>
-                        )}
+                  <div className="flex flex-col gap-3">
+                    {groupedPlugins[cat].map(({ plugin: p, commands }) => (
+                      <div key={p.name}>
+                        <div className="mb-1.5 flex items-center gap-1.5">
+                          <span className="text-base">{p.icon ?? "🔌"}</span>
+                          <span className="text-sm font-medium text-foreground">{p.name}</span>
+                          {p.description && (
+                            <span className="text-xs text-muted-foreground truncate">— {p.description}</span>
+                          )}
+                        </div>
+                        <div className="flex flex-col gap-1.5 pl-1">
+                          {commands.map((c, i) => (
+                            <div
+                              key={i}
+                              className="flex items-start gap-3 rounded-md border bg-muted/30 px-3 py-2"
+                            >
+                              <code className="shrink-0 font-mono text-xs text-sky-600">{c.pattern}</code>
+                              {c.description && (
+                                <span className="text-xs text-muted-foreground">{c.description}</span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -229,7 +311,7 @@ export default function App() {
         <div
           className={`fixed bottom-4 right-4 rounded-md border px-3 py-2 text-xs shadow-lg ${
             toast.ok
-              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-600"
               : "border-destructive/40 bg-destructive/15 text-destructive"
           }`}
         >

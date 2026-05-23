@@ -1,56 +1,58 @@
-# Dian Help 插件使用说明
+# Dian Help 插件
 
-## 作用
+> 发送可配置的 help 指令，自动列出当前 Dian 实例所有已注册的指令。
 
-这个插件用于提供一个可配置的帮助指令。
-用户发送帮助指令后，会收到当前所有已启用插件的指令列表。
+## 功能
+
+- 自动收集所有已启用插件的指令，按分类分组展示
+- 支持自定义触发指令（默认 `help`）
+- 附带 Web UI 管理面板：实时预览指令列表、修改触发词、搜索筛选
 
 ## 安装
-
-1. 在插件项目目录执行：
 
 ```bash
 npm install
 npm run pack
 ```
 
-2. 生成安装包后，在 Dian 管理界面上传根目录下的 dian-help.zip。
-
-3. 也可以手动解压到 Dian 的 plugins/dian-help 目录。
+生成 `dian-help.zip` 后，在 Dian Web UI → 插件 → 上传插件 即可安装。
 
 ## 使用
 
-默认触发词是 help。
+默认触发词：`help`
 
-用户发送：
+用户发送 `help` 后，机器人返回所有已注册指令列表。
 
-```text
-help
-```
-
-插件会返回当前可用指令列表。
-
-## 配置
-
-方式一：在插件 UI 页面修改触发词并保存。
-
-方式二：调用接口修改。
-
-接口前缀：/plugins/dian-help/api
-
-- GET /config：读取当前配置
-- POST /config：更新配置
-- GET /commands：读取当前指令列表
-
-更新触发词示例：
+## Web UI
 
 ```bash
-curl -X POST /plugins/dian-help/api/config \
-  -H "Content-Type: application/json" \
-  -d '{"command":"指令帮助"}'
+npm run dev:ui    # 开发模式，端口 5173，自动代理 API 到 3000
+npm run dev:plugin # 后端 watch 模式
 ```
 
-## 常见问题
+UI 功能：
+- 修改触发指令（改后立即生效）
+- 按分类浏览所有指令
+- 搜索框按名称/描述筛选
+- 每 8 秒自动刷新
 
-1. 发送 help 没有内容：确认其他插件已启用且已注册指令。
-2. 修改后不生效：确认配置接口返回成功，或在 UI 里保存成功。
+## API
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/plugins/dian-help/api/config` | 获取当前配置 |
+| POST | `/plugins/dian-help/api/config` | 更新触发指令 |
+| GET | `/plugins/dian-help/api/commands` | 获取所有已注册指令 |
+
+## 源码结构
+
+```
+src/
+  index.ts      # 插件主体（装饰器、指令注册、路由）
+  config.ts     # 配置管理（load/save）
+  version.ts    # 版本号自动读取
+ui/
+  App.tsx       # React 管理面板
+  index.css     # Slate 色系样式
+  vite.config.ts
+```
