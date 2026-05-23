@@ -1,4 +1,4 @@
-export interface Config { command: string }
+export interface Config { command: string; imageMode: boolean; helpTemplate: string; puppeteerUrl: string }
 
 export interface CommandMeta { name: string; pattern: string; description?: string; category?: string }
 
