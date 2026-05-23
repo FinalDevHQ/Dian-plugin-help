@@ -1,0 +1,13 @@
+export interface Config { command: string }
+
+export interface CommandMeta { name: string; pattern: string; description?: string; category?: string }
+
+export interface PluginMeta {
+  name: string
+  description?: string
+  icon?: string
+  commands: CommandMeta[]
+}
+
+export const PLUGIN_NAME = "dian-help"
+export const API = `/plugins/${PLUGIN_NAME}/api`
