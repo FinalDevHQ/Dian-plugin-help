@@ -64,7 +64,14 @@ function buildCommandList(pluginWhitelist?: string[]) {
     categories.push({ name: cat, commands: groups[cat] });
   }
 
-  return { categories, totalCount };
+  const plugins = enabledPlugins.map((plugin) => ({
+    name: plugin.name,
+    description: plugin.description,
+    icon: plugin.icon,
+    commandCount: plugin.commands.length,
+  }));
+
+  return { categories, plugins, totalCount };
 }
 
 function renderTemplate(template: string, data: Record<string, any>): string {
@@ -203,7 +210,7 @@ export default class HelpPlugin {
           return; // 静默忽略，不回复
         }
 
-        const { categories, totalCount } = buildCommandList(this.config.pluginWhitelist);
+        const { categories, plugins, totalCount } = buildCommandList(this.config.pluginWhitelist);
 
         if (totalCount === 0) {
           await c.reply("暂无已注册的指令。");
@@ -213,6 +220,7 @@ export default class HelpPlugin {
         if (this.config.imageMode) {
           const html = renderTemplate(this.config.helpTemplate, {
             categories,
+            plugins,
             totalCommands: totalCount,
             version: PKG_VERSION,
             timestamp: new Date().toLocaleString("zh-CN"),
@@ -241,13 +249,13 @@ export default class HelpPlugin {
                 });
               }
             } else {
-              await c.reply("图片渲染失败，回退到文字模式：\n" + buildTextReply(categories, totalCount));
+              await c.reply("图片渲染失败，回退到文字模式：\n" + buildTextReply(plugins, totalCount));
             }
           } catch {
-            await c.reply("图片渲染失败（puppeteer 未启动？），回退到文字模式：\n" + buildTextReply(categories, totalCount));
+            await c.reply("图片渲染失败（puppeteer 未启动？），回退到文字模式：\n" + buildTextReply(plugins, totalCount));
           }
         } else {
-          await c.reply(buildTextReply(categories, totalCount));
+          await c.reply(buildTextReply(plugins, totalCount));
         }
       },
     });
@@ -296,9 +304,10 @@ export default class HelpPlugin {
     });
 
     ctx.route("POST", "/render", async (_req, reply) => {
-      const { categories, totalCount } = buildCommandList(this.config.pluginWhitelist);
+      const { categories, plugins, totalCount } = buildCommandList(this.config.pluginWhitelist);
       const html = renderTemplate(this.config.helpTemplate, {
         categories,
+        plugins,
         totalCommands: totalCount,
         version: PKG_VERSION,
         timestamp: new Date().toLocaleString("zh-CN"),
@@ -323,9 +332,10 @@ export default class HelpPlugin {
     });
 
     ctx.route("POST", "/preview-html", (_req, reply) => {
-      const { categories, totalCount } = buildCommandList(this.config.pluginWhitelist);
+      const { categories, plugins, totalCount } = buildCommandList(this.config.pluginWhitelist);
       const html = renderTemplate(this.config.helpTemplate, {
         categories,
+        plugins,
         totalCommands: totalCount,
         version: PKG_VERSION,
         timestamp: new Date().toLocaleString("zh-CN"),
@@ -359,12 +369,16 @@ export default class HelpPlugin {
 }
 
 function buildTextReply(
-  categories: Array<{ name: string; commands: Array<{ icon: string; pattern: string; description?: string }> }>,
+  plugins: Array<{ name: string; description?: string; icon?: string; commandCount: number }>,
   totalCount: number
 ): string {
   const lines: string[] = ["📖 指令列表："];
-  for (const cat of categories) {
-    lines.push(`├─ ${cat.name} (${cat.commands.length}条)`);
+  for (let i = 0; i < plugins.length; i++) {
+    const plugin = plugins[i];
+    const branch = i === plugins.length - 1 ? "└" : "├";
+    const displayName = plugin.description || plugin.name;
+    const icon = plugin.icon ? `${plugin.icon} ` : "";
+    lines.push(`${branch}─ ${icon}${displayName} (${plugin.commandCount}条)`);
   }
   lines.push(`共 ${totalCount} 条指令 | 发送具体指令名查看或直接使用对应命令`);
   lines.push(`dian-help v${PKG_VERSION}`);
