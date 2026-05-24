@@ -1,8 +1,6 @@
 import "reflect-metadata";
 import {
   Plugin,
-  Interceptor,
-  pluginManager,
   type EventContext,
   type PluginSetupContext,
 } from "@myfinal/plugin-runtime";
@@ -26,15 +24,62 @@ function isAllowed(config: Config, groupId?: string, userId?: string): boolean {
   return true;
 }
 
-function buildCommandList(pluginWhitelist?: string[]) {
-  const allPlugins = pluginManager.listPluginsMeta();
-  let enabledPlugins = allPlugins.filter((p) => p.enabled && p.commands.length > 0);
+type RuntimeView = PluginSetupContext["dian"];
+type CommandNode = ReturnType<RuntimeView["commands"]["roots"]>[number];
+type CommandResolveResult = ReturnType<RuntimeView["commands"]["resolveHelpPath"]>;
+type LegacyTemplateCommandNode = {
+  name: string;
+  pattern: string;
+  description?: string;
+  category?: string;
+  children?: LegacyTemplateCommandNode[];
+};
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function flattenCommands(commands: readonly LegacyTemplateCommandNode[] = []): LegacyTemplateCommandNode[] {
+  const result: LegacyTemplateCommandNode[] = [];
+  for (const command of commands) {
+    result.push(command);
+    result.push(...flattenCommands(command.children ?? []));
+  }
+  return result;
+}
+
+function stripHelpPrefix(text: string, command: string): string | null {
+  const pattern = new RegExp(`^(?:${escapeRegExp(command)}|help|帮助|菜单)(?:\\s+(.*))?$`, "i");
+  const match = text.trim().match(pattern);
+  return match ? (match[1] ?? "").trim() : null;
+}
+
+function getEnabledTemplatePlugins(runtime: RuntimeView, pluginWhitelist?: string[]) {
+  const snapshot = runtime.commands.snapshot() as LegacyTemplateCommandNode[];
+  let enabledPlugins = runtime.plugins
+    .list()
+    .filter((p) => p.enabled)
+    .map((plugin) => {
+      const commands = snapshot.filter((command) => command.pluginId === plugin.name);
+      return {
+        ...plugin,
+        commands: commands.length > 0 ? commands : plugin.commands,
+        flattenedCommands: flattenCommands((commands.length > 0 ? commands : plugin.commands) as LegacyTemplateCommandNode[]),
+      };
+    })
+    .filter((plugin) => plugin.commands.length > 0);
 
   // 插件白名单过滤
   if (pluginWhitelist && pluginWhitelist.length > 0) {
     const set = new Set(pluginWhitelist.map((s) => s.toLowerCase()));
     enabledPlugins = enabledPlugins.filter((p) => set.has(p.name.toLowerCase()));
   }
+
+  return enabledPlugins;
+}
+
+function buildCommandList(runtime: RuntimeView, pluginWhitelist?: string[]) {
+  const enabledPlugins = getEnabledTemplatePlugins(runtime, pluginWhitelist);
 
   const categories: Array<{
     name: string;
@@ -46,7 +91,8 @@ function buildCommandList(pluginWhitelist?: string[]) {
   const groups: Record<string, Array<{ icon: string; pattern: string; description?: string }>> = {};
 
   for (const plugin of enabledPlugins) {
-    for (const cmd of plugin.commands) {
+    for (const cmd of plugin.flattenedCommands) {
+      if (!cmd.pattern) continue;
       const cat = (cmd as any).category ?? "其他";
       if (!groups[cat]) groups[cat] = [];
       groups[cat].push({
@@ -68,7 +114,8 @@ function buildCommandList(pluginWhitelist?: string[]) {
     name: plugin.name,
     description: plugin.description,
     icon: plugin.icon,
-    commandCount: plugin.commands.length,
+    commands: plugin.commands as CommandNode[],
+    commandCount: plugin.commandCount ?? plugin.flattenedCommands.filter((command) => command.pattern).length,
   }));
 
   return { categories, plugins, totalCount };
@@ -184,15 +231,6 @@ export default class HelpPlugin {
   private config = loadConfig();
   private runtimeConfigPath = "";
 
-  @Interceptor(10)
-  async logInterceptor(ctx: EventContext): Promise<void> {
-    if (ctx.event.type === "message") {
-      console.log(
-        `[dian-help] <${ctx.event.platform}> ${ctx.event.payload.senderName ?? "?"}: ${ctx.event.payload.text ?? ""}`
-      );
-    }
-  }
-
   onSetup(ctx: PluginSetupContext): void {
     this.runtimeConfigPath = (ctx as any).configPath ?? "";
     if (this.runtimeConfigPath) {
@@ -201,8 +239,8 @@ export default class HelpPlugin {
 
     ctx.command({
       name: this.config.command,
-      pattern: () => this.config.command,
-      description: "列出所有已注册的指令",
+      pattern: () => new RegExp(`^(?:${escapeRegExp(this.config.command)}|help|帮助|菜单)(?:\\s+.+)?$`, "i"),
+      description: "打开导航式指令菜单",
       category: "系统",
       handler: async (c) => {
         // 黑白名单检查
@@ -210,7 +248,9 @@ export default class HelpPlugin {
           return; // 静默忽略，不回复
         }
 
-        const { categories, plugins, totalCount } = buildCommandList(this.config.pluginWhitelist);
+        const query = stripHelpPrefix(String(c.event.payload.text ?? ""), this.config.command) ?? "";
+        const result = ctx.dian.commands.resolveHelpPath(query);
+        const { categories, plugins, totalCount } = buildCommandList(ctx.dian, this.config.pluginWhitelist);
 
         if (totalCount === 0) {
           await c.reply("暂无已注册的指令。");
@@ -249,13 +289,13 @@ export default class HelpPlugin {
                 });
               }
             } else {
-              await c.reply("图片渲染失败，回退到文字模式：\n" + buildTextReply(plugins, totalCount));
+              await c.reply("图片渲染失败，回退到文字模式：\n" + buildNavigationReply(result));
             }
           } catch {
-            await c.reply("图片渲染失败（puppeteer 未启动？），回退到文字模式：\n" + buildTextReply(plugins, totalCount));
+            await c.reply("图片渲染失败（puppeteer 未启动？），回退到文字模式：\n" + buildNavigationReply(result));
           }
         } else {
-          await c.reply(buildTextReply(plugins, totalCount));
+          await c.reply(buildNavigationReply(result));
         }
       },
     });
@@ -265,13 +305,12 @@ export default class HelpPlugin {
     });
 
     ctx.route("GET", "/commands", (_req, reply) => {
-      const plugins = pluginManager.listPluginsMeta()
-        .filter((p) => p.enabled && p.commands.length > 0)
+      const plugins = getEnabledTemplatePlugins(ctx.dian, this.config.pluginWhitelist)
         .map((p) => ({
           name: p.name,
           description: p.description,
           icon: p.icon,
-          commands: p.commands,
+          commands: p.flattenedCommands.filter((command) => command.pattern),
         }));
       reply.send({ plugins });
     });
@@ -304,7 +343,7 @@ export default class HelpPlugin {
     });
 
     ctx.route("POST", "/render", async (_req, reply) => {
-      const { categories, plugins, totalCount } = buildCommandList(this.config.pluginWhitelist);
+      const { categories, plugins, totalCount } = buildCommandList(ctx.dian, this.config.pluginWhitelist);
       const html = renderTemplate(this.config.helpTemplate, {
         categories,
         plugins,
@@ -332,7 +371,7 @@ export default class HelpPlugin {
     });
 
     ctx.route("POST", "/preview-html", (_req, reply) => {
-      const { categories, plugins, totalCount } = buildCommandList(this.config.pluginWhitelist);
+      const { categories, plugins, totalCount } = buildCommandList(ctx.dian, this.config.pluginWhitelist);
       const html = renderTemplate(this.config.helpTemplate, {
         categories,
         plugins,
@@ -368,19 +407,69 @@ export default class HelpPlugin {
   }
 }
 
-function buildTextReply(
-  plugins: Array<{ name: string; description?: string; icon?: string; commandCount: number }>,
-  totalCount: number
-): string {
-  const lines: string[] = ["📖 指令列表："];
-  for (let i = 0; i < plugins.length; i++) {
-    const plugin = plugins[i];
-    const branch = i === plugins.length - 1 ? "└" : "├";
-    const displayName = plugin.description || plugin.name;
-    const icon = plugin.icon ? `${plugin.icon} ` : "";
-    lines.push(`${branch}─ ${icon}${displayName} (${plugin.commandCount}条)`);
+function buildNavigationReply(result: CommandResolveResult): string {
+  switch (result.type) {
+    case "root":
+      return renderRoot(result.children);
+    case "command":
+      return renderCommandLevel(result.command, result.children, result.breadcrumb);
+    case "ambiguous":
+      return renderCandidates("找到多个匹配项，请使用更完整路径：", result.candidates);
+    case "not_found":
+      return result.suggestions.length > 0
+        ? renderCandidates(`没有找到「${result.query}」，你是不是想看：`, result.suggestions)
+        : `没有找到「${result.query}」。\n请发送 help 查看可用分类。`;
   }
-  lines.push(`共 ${totalCount} 条指令 | 发送具体指令名查看或直接使用对应命令`);
-  lines.push(`dian-help v${PKG_VERSION}`);
+}
+
+function renderRoot(commands: CommandNode[]): string {
+  const lines = ["📖 Dian 指令菜单", ""];
+  appendOneLevel(lines, commands);
+  lines.push("", "请输入 help <指令路径> 查看详情");
+  return lines.join("\n");
+}
+
+function renderCommandLevel(command: CommandNode, children: CommandNode[], breadcrumb: Array<{ fullPath: string }>): string {
+  const title = command.fullName || command.name;
+  const headerDescription = command.description && children.length > 0 ? ` - ${command.description}` : "";
+  const lines = [`📖 ${title}${headerDescription}`, ""];
+  if (children.length > 0) {
+    appendOneLevel(lines, children);
+    lines.push("", `路径：${command.fullPath}`);
+    lines.push(`请输入 help ${command.fullPath}.<子命令> 查看详情`);
+    if (breadcrumb.length > 1) {
+      const parent = breadcrumb[breadcrumb.length - 2];
+      lines.push(`返回上级：help ${parent.fullPath}`);
+    }
+  } else {
+    lines.push("作用：");
+    lines.push(command.description ?? "该指令暂无说明。");
+    if (command.usage) {
+      lines.push("", "用法：", command.usage);
+    }
+    if (command.examples && command.examples.length > 0) {
+      lines.push("", "示例：", ...command.examples);
+    }
+  }
+  return lines.join("\n");
+}
+
+function appendOneLevel(lines: string[], commands: CommandNode[]): void {
+  if (commands.length === 0) {
+    lines.push("暂无可显示的指令。");
+    return;
+  }
+  commands.forEach((command, index) => {
+    const branch = index === commands.length - 1 ? "└" : "├";
+    lines.push(`${branch}─ ${command.name}`);
+  });
+}
+
+function renderCandidates(title: string, candidates: CommandNode[]): string {
+  const lines = [title, ""];
+  candidates.forEach((command, index) => {
+    const branch = index === candidates.length - 1 ? "└" : "├";
+    lines.push(`${branch}─ ${command.fullPath} - ${command.fullName}`);
+  });
   return lines.join("\n");
 }

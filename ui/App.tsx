@@ -5,7 +5,7 @@ import { CommandRow } from "./components/CommandRow"
 import { useDebounce } from "./hooks"
 import { highlight } from "./utils"
 import { Icon, CATEGORY_ICONS } from "./icons"
-import { API, type Config, type PluginMeta } from "./types"
+import { API, pluginFetch, type Config, type PluginMeta } from "./types"
 import TemplatePage from "./pages/Template"
 
 type Page = "commands" | "template"
@@ -30,8 +30,8 @@ export default function App() {
   const load = useCallback(async () => {
     try {
       const [cfgRes, pluginsRes] = await Promise.all([
-        fetch(`${API}/config`).then((r) => r.json()) as Promise<{ config: Config }>,
-        fetch(`${API}/commands`).then((r) => r.json()) as Promise<{ plugins: PluginMeta[] }>,
+        pluginFetch(`${API}/config`).then((r) => r.json()) as Promise<{ config: Config }>,
+        pluginFetch(`${API}/commands`).then((r) => r.json()) as Promise<{ plugins: PluginMeta[] }>,
       ])
       setConfig(cfgRes.config)
       setPlugins(pluginsRes.plugins)
@@ -54,9 +54,8 @@ export default function App() {
     if (!cmd.trim()) return
     setSaving(true)
     try {
-      await fetch(`${API}/config`, {
+      await pluginFetch(`${API}/config`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ command: cmd }),
       })
       showToast("保存成功")

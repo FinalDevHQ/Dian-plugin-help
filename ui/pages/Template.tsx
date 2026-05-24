@@ -1,9 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react"
 import { Card, Button, Label, Input, Skeleton } from "../components"
 import { Icon } from "../icons"
-import type { Config } from "../types"
-
-const API = "/plugins/dian-help/api"
+import { API, pluginFetch, type Config } from "../types"
 
 export default function TemplatePage({ config, onConfigChange }: {
   config: Config | null
@@ -47,7 +45,7 @@ export default function TemplatePage({ config, onConfigChange }: {
   // 实时预览
   const updatePreview = useCallback(async () => {
     try {
-      const resp = await fetch(`${API}/preview-html`, { method: "POST" })
+      const resp = await pluginFetch(`${API}/preview-html`, { method: "POST" })
       const html = await resp.text()
       setPreviewHtml(html)
     } catch { /* ignore */ }
@@ -63,10 +61,9 @@ export default function TemplatePage({ config, onConfigChange }: {
   const save = async () => {
     setSaving(true)
     try {
-      const resp = await fetch(`${API}/config`, {
+      const resp = await pluginFetch(`${API}/config`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ helpTemplate: template, imageMode, puppeteerUrl, blacklist, whitelist, pluginWhitelist }),
+        body: JSON.stringify({ helpTemplate: template, imageMode, puppeteerUrl, blacklist, whitelist, pluginWhitelist }),
       })
       const result = await resp.json() as { ok: boolean; config: Config }
       if (result.ok) {
@@ -85,7 +82,7 @@ export default function TemplatePage({ config, onConfigChange }: {
     setPuppeteerStatus("idle")
     setPuppeteerMsg("测试中…")
     try {
-      const resp = await fetch(`${API}/puppeteer-status`)
+      const resp = await pluginFetch(`${API}/puppeteer-status`)
       const result = await resp.json() as { ok: boolean; connected?: boolean; version?: string; message?: string; url?: string }
       if (result.ok) {
         setPuppeteerStatus("ok")
@@ -105,7 +102,7 @@ export default function TemplatePage({ config, onConfigChange }: {
     setRendering(true)
     setRenderResult(null)
     try {
-      const resp = await fetch(`${API}/render`, { method: "POST" })
+      const resp = await pluginFetch(`${API}/render`, { method: "POST" })
       const result = await resp.json() as { ok: boolean; base64?: string; message?: string }
       if (result.ok && result.base64) {
         setRenderResult(result.base64)
@@ -221,10 +218,9 @@ export default function TemplatePage({ config, onConfigChange }: {
             </div>
             <button
               onClick={async () => {
-                await fetch(`${API}/config`, {
+                await pluginFetch(`${API}/config`, {
                   method: "POST",
-                  headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ helpTemplate: template, imageMode, puppeteerUrl, blacklist, whitelist, pluginWhitelist }),
+                  body: JSON.stringify({ helpTemplate: template, imageMode, puppeteerUrl, blacklist, whitelist, pluginWhitelist }),
                 })
                 updatePreview()
               }}
