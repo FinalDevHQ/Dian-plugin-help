@@ -364,12 +364,9 @@ function buildTextReply(
 ): string {
   const lines: string[] = ["📖 指令列表："];
   for (const cat of categories) {
-    lines.push(`\n── ${cat.name} ──`);
-    for (const cmd of cat.commands) {
-      const desc = cmd.description ? `  ${cmd.description}` : "";
-      lines.push(`  ${cmd.icon} ${cmd.pattern}${desc}`);
-    }
+    lines.push(`├─ ${cat.name} (${cat.commands.length}条)`);
   }
-  lines.push(`\n共 ${totalCount} 条指令 | dian-help v${PKG_VERSION}`);
+  lines.push(`共 ${totalCount} 条指令 | 发送具体指令名查看或直接使用对应命令`);
+  lines.push(`dian-help v${PKG_VERSION}`);
   return lines.join("\n");
 }
