@@ -1,6 +1,6 @@
 {
   "name": "dian-help",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "发送可配置的 help 指令，列出所有已注册的指令",
   "type": "module",
   "scripts": {
